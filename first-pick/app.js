@@ -103,6 +103,12 @@ function stepAt() {
   return -1;
 }
 const stepOf = i => { const [who, kind] = FMT().order[i]; return { side: (who === 'A') === (st.first === 'us') ? 'us' : 'them', kind }; };
+/* suggestions are always for our team: on the enemy's turn this is our next step after theirs */
+function ourStep(c) {
+  if (!c || c.side === 'us') return c; const n = { ban: 0, pick: 0 }, have = { ban: st.banUs.length, pick: st.us.length }, late = st.us.length + st.them.length > 6;
+  for (let i = 0; i < FMT().order.length; i++) { const { side, kind } = stepOf(i); if (side !== 'us' || (kind === 'ban' && late)) continue; if (++n[kind] > have[kind]) return { side, kind }; }
+  return null;
+}
 const nextStep = () => { const i = stepAt(); return i < 0 ? null : stepOf(i); };
 /* a side that picks twice in a row by the official order: which of the two this one is, as [2, 2] */
 function runOf(c) {
@@ -132,7 +138,8 @@ function countText(c) {
 }
 const act = c => `${c.side === 'us' ? 'เรา' : 'ศัตรู'}${c.kind === 'ban' ? 'แบน' : 'เลือก'}`;
 /* suggestions stick to the lane the user tapped, or to their own lane while it is empty */
-const laneOn = c => !c || c.kind !== 'pick' ? null : st.laneSel || (c.side === 'us' && myLane && !ui.allLanes && !E.context(eng()).usL[myLane] ? myLane : null);
+const myOpenLane = () => myLane && !ui.allLanes && !E.context(eng()).usL[myLane] ? myLane : null;
+const laneOn = c => !c || c.kind !== 'pick' ? null : st.laneSel || (c.side === 'us' ? myOpenLane() : null);
 /* why hero n cannot be used for step c; empty when it can */
 const GONE = { used: 'ใช้แล้ว', pick: 'เลือกแล้ว', ban: 'แบนแล้ว' };
 function goneBy(n, c, cx) {
@@ -225,21 +232,23 @@ function tags(r, k) {
   if (lose.length) out.push(tg('bad', 'แพ้ทาง', lose));
   return out.join('');
 }
-const recCard = (r, k, i) => `<li class="rec ${i ? '' : 'best'}"><button type="button" data-a="place" data-h="${esc(r.hero)}" data-lane="${r.lane}" aria-label="${k === 'ban' ? 'แบน' : 'เลือก'} ${esc(nm(r.hero))} ${r.score} คะแนน">${photo(r.hero, badge(r.hero) + (k === 'ban' ? '' : li(r.lane)) + `<span class="sc">${r.score}</span>`)}<b>${nh(r.hero)}</b><span class="ln sr">${LNL[r.lane]}</span></button></li>`;
-const recTitle = c => c.kind === 'ban' ? (c.side === 'us' ? 'ควรแบน' : 'ศัตรูน่าจะแบน') : (c.side === 'us' ? 'ควรเลือก' : 'ศัตรูน่าจะเลือก');
+/* while an enemy hero is being entered, a tap here only opens the hero, so our plan never lands on their side */
+const recCard = (r, k, i, wait) => `<li class="rec ${i ? '' : 'best'}"><button type="button" data-a="${wait ? 'hero' : 'place'}" data-h="${esc(r.hero)}" data-lane="${r.lane}" aria-label="${wait ? 'ดูข้อมูล' : k === 'ban' ? 'แบน' : 'เลือก'} ${esc(nm(r.hero))} ${r.score} คะแนน">${photo(r.hero, badge(r.hero) + (k === 'ban' ? '' : li(r.lane)) + `<span class="sc">${r.score}</span>`)}<b>${nh(r.hero)}</b><span class="ln sr">${LNL[r.lane]}</span></button></li>`;
+const recTitle = (c, o = ourStep(c)) => `${c.side === 'us' ? '' : 'ตาหน้าเรา'}ควร${o.kind === 'ban' ? 'แบน' : 'เลือก'}`;
 /* one line of reasons: the best suggestion, or the one under the mouse */
 const detail = (r, k) => `<p class="dn"><b>${esc(nm(r.hero))}</b><span>${LNL[r.lane]}</span></p><div class="tags row">${tags(r, k)}</div><button type="button" class="icon" data-a="hero" data-h="${esc(r.hero)}" aria-label="ดูเหตุผลทั้งหมดและข้อมูล ${esc(nm(r.hero))}">${I.info}</button>`;
 let recCache = [];
 function getRecs(c) {
-  if (!c) return []; const e = eng();
-  return c.kind === 'ban' ? E.suggestBans(c.side, e) : E.suggestPicks(c.side, e, { lane: laneOn(c), poolOnly: ui.poolOnly && c.side === 'us' });
+  const o = ourStep(c); if (!o) return []; const e = eng();
+  return o.kind === 'ban' ? E.suggestBans('us', e) : E.suggestPicks('us', e, { lane: c.side === 'us' ? laneOn(c) : myOpenLane(), poolOnly: ui.poolOnly });
 }
 /* wide screens have room for the first lines of the plan next to the map */
 const keyRows = () => `<ul class="key">${Plan.brief(E, eng(), D).map(([k, , who, side]) => [k, [...new Set((who || []).filter(Boolean))], side]).filter(x => x[1].length).slice(0, 4).map(([k, L, side]) => `<li><b>${k}</b>${L.map(n => hbtn(n, side + ' sm')).join('')}</li>`).join('')}</ul>`;
 function advice(c) {
   if (!c) return `<section class="advice card fin" tabindex="-1"><div class="say1"><h2>ดราฟต์ครบแล้ว</h2><p class="lead">${esc(Plan.headline(E, eng(), D))}</p><div class="chips"><button type="button" class="btn go" data-a="tab" data-v="plan">${I.plan}เปิดแผนเล่น</button>${st.mode === 'pro' ? '<button type="button" class="btn" data-a="nextgame">เกมถัดไป</button>' : ''}<button type="button" class="btn" data-a="save" aria-label="บันทึก">${I.save}<span>บันทึก</span></button></div>${inline() ? keyRows() : ''}</div>${teamMap()}</section>`;
-  const us = c.side === 'us', L = recCache.slice(0, 10);
-  return `<section class="advice card ${us ? 'ours' : 'foe'}" tabindex="-1" aria-label="คำแนะนำ"><h2>${recTitle(c)}</h2>${L.length ? `<ol class="recs row">${L.map((r, i) => recCard(r, c.kind, i)).join('')}</ol><div class="detail" data-h="${esc(L[0].hero)}">${detail(L[0], c.kind)}</div>` : `<p class="none soft">${ui.poolOnly && us ? 'ตัวที่คุณเล่นไม่เหลือแล้ว' : 'ไม่มีตัวที่เหมาะกับเลนนี้แล้ว'}</p>`}</section>`;
+  const o = ourStep(c), wait = c.side !== 'us', L = recCache.slice(0, 10);
+  if (!o) return `<section class="advice card ours wait" tabindex="-1" aria-label="คำแนะนำ"><h2>ทีมเราครบแล้ว</h2><p class="none soft">ใส่ตัวที่เหลือของศัตรู</p></section>`;
+  return `<section class="advice card ours ${wait ? 'wait' : ''}" tabindex="-1" aria-label="คำแนะนำ"><h2>${recTitle(c)}</h2>${L.length ? `<ol class="recs row">${L.map((r, i) => recCard(r, o.kind, i, wait)).join('')}</ol><div class="detail" data-h="${esc(L[0].hero)}">${detail(L[0], o.kind)}</div>` : `<p class="none soft">${ui.poolOnly && o.kind === 'pick' ? 'ตัวที่คุณเล่นไม่เหลือแล้ว' : 'ไม่มีตัวที่เหมาะกับเลนนี้แล้ว'}</p>`}</section>`;
 }
 const norm = s => s.toLowerCase().replace(/ร์|ล์/g, '').replace(/[\s'’().\-\u0e47-\u0e4e]/g, ''), keys = {};
 const keysOf = n => keys[n] || (keys[n] = [...new Set([n, nm(n), ...H[n].th].map(norm))]);
@@ -342,7 +351,7 @@ function heroSheet(n) {
   openSheet(`<header class="hh">${mag(n)}<h2>${tl.length ? tl.map(l => `<span class="tl">${tb(tier(n, tm, l))}${LNL[l]}</span>`).join('') : `<span class="tl">${badge(n, tm)}${LNL[lanes[0]] || ''}</span>`}<span class="soft">${h.cls.map(x => CN[x]).join(' ')}</span></h2><button type="button" class="icon" data-a="star" data-h="${esc(n)}" aria-pressed="${pool.includes(n)}" aria-label="ฉันเล่นตัวนี้">${I.star}</button><button type="button" class="icon" data-a="close" aria-label="ปิด">${I.x}</button></header>
   <p class="job">${esc(h.job)}</p>
   ${Tier.facts(h)}
-  ${can ? `<div><button type="button" class="btn go" data-a="place" data-h="${esc(n)}" ${rec ? `data-lane="${rec.lane}"` : ''}>${c.kind === 'ban' ? (c.side === 'us' ? 'แบนให้ทีมเรา' : 'ศัตรูแบนตัวนี้') : (c.side === 'us' ? 'เลือกให้ทีมเรา' : 'ศัตรูเลือกตัวนี้')}</button></div>` : ''}
+  ${can ? `<div><button type="button" class="btn go" data-a="place" data-h="${esc(n)}" ${rec && c.side === 'us' ? `data-lane="${rec.lane}"` : ''}>${c.kind === 'ban' ? (c.side === 'us' ? 'แบนให้ทีมเรา' : 'ศัตรูแบนตัวนี้') : (c.side === 'us' ? 'เลือกให้ทีมเรา' : 'ศัตรูเลือกตัวนี้')}</button></div>` : ''}
   ${rec && can ? `<section class="sec"><h2>กับดราฟต์นี้ ${rec.score} เต็ม 100</h2><ul>${rec.good.map(whyLi).join('')}${rec.bad.map(whyLi).join('')}</ul><p class="small soft">คะแนนความเหมาะกับดราฟต์นี้ ไม่ใช่โอกาสชนะ</p></section>` : ''}
   <div class="stats"><div><b>${h.rank[0].toFixed(1)}%</b><span>ชนะในแรงก์</span></div><div><b>${h.proG ? Math.round(100 * h.proW / h.proG) + '%' : 'ไม่มี'}</b><span>โปรชนะ</span></div><div><b>${Math.round(100 * h.presence)}%</b><span>โปรหยิบหรือแบน</span></div></div>
   <div class="rels">${rel('แพ้ทาง', 'them', ct, 't', 'ยังไม่มีตัวที่ชนะทางชัดเจน')}${rel('ชนะทาง', 'us', bt, 'u', 'ยังไม่มีตัวที่กดได้ชัดเจน')}${rel('เข้าคู่', '', pt, '', 'เล่นกับใครก็ได้')}</div>
@@ -525,9 +534,9 @@ document.addEventListener('contextmenu', e => { const b = e.target.closest('[dat
 /* under the mouse another suggestion shows its own score and reasons; only the best one is called a recommendation */
 function look(h) {
   const d = $('.draft .detail'), c = cur(), i = recCache.findIndex(x => x.hero === h); if (!d || !c || i < 0 || d.dataset.h === h) return;
-  d.dataset.h = h; d.innerHTML = detail(recCache[i], c.kind); $('.draft>.advice>h2').textContent = i ? `${recCache[i].score} คะแนน` : recTitle(c); all('.rec').forEach((e, k) => e.classList.toggle('look', i > 0 && k === i));
+  d.dataset.h = h; d.innerHTML = detail(recCache[i], ourStep(c).kind); $('.draft>.advice>h2').textContent = i ? `${recCache[i].score} คะแนน` : recTitle(c); all('.rec').forEach((e, k) => e.classList.toggle('look', i > 0 && k === i));
 }
-document.addEventListener('pointerover', e => { if (e.pointerType !== 'mouse' || view !== 'draft' || !recCache.length) return; const b = e.target.closest('.rec [data-a=place]'); if (b) look(b.dataset.h); else if (!e.target.closest('.advice')) look(recCache[0].hero); });
+document.addEventListener('pointerover', e => { if (e.pointerType !== 'mouse' || view !== 'draft' || !recCache.length) return; const b = e.target.closest('.rec button'); if (b) look(b.dataset.h); else if (!e.target.closest('.advice')) look(recCache[0].hero); });
 document.addEventListener('click', e => { if (swallow && Date.now() - swallow < 350) { swallow = 0; return; } swallow = 0; const b = e.target.closest('[data-a]'); if (b) { if (!b.disabled) giveUp(b.dataset.a, b.dataset), A[b.dataset.a](b.dataset, b, e); } else if (e.target.id === 'sheet') closeSheet(); });
 /* searching only redraws the list under the box, so phone keyboards that compose text are never interrupted */
 const LISTS = { q: b => { const g = b.closest('.pick').querySelector('.grid'); g.innerHTML = grid(cur()); g.scrollTop = 0; }, hq: () => { $('#hgrid').innerHTML = heroList(); }, cq: () => { $('#clist').innerHTML = comboList(); }, bq: () => { $('#blist').innerHTML = bombList(); } };
